@@ -2827,8 +2827,10 @@ MomentumEquationSystem::assemble_and_solve(stk::mesh::FieldBase* deltaSolution)
       KOKKOS_LAMBDA(const MeshIndex& mi) {
         double udiagTmp =
           ngpUdiag.get(mi, 0) / (ngpRho.get(mi, 0) * ngpdVol.get(mi, 0));
+        // ngpUdiag.get(mi, 0) =
+        //   (udiagTmp - projTimeScale) * alphaU + projTimeScale;
         ngpUdiag.get(mi, 0) =
-          (udiagTmp - projTimeScale) * alphaU + projTimeScale;
+          std::max((udiagTmp - projTimeScale) * alphaU, 1.0e-3 * projTimeScale);
       });
     ngpUdiag.modify_on_device();
     ngpUdiag.sync_to_host();
