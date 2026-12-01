@@ -236,6 +236,10 @@ public:
   //! edge-level quantity, tau_f = 1/(s_f + gamma1/dt)
   bool rhieChowConsistentCoeffs_{false};
 
+  //! Add BDF flux-history terms to the Rhie-Chow mass flux so that the
+  //! steady stabilization flux does not depend on dt
+  bool rhieChowFluxHistory_{false};
+
   // dynamic forcing parameters
   int dynamicBodyForceDir_{0};
   double dynamicBodyForceVelReference_{0.0};

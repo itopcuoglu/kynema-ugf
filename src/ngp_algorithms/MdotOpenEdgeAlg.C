@@ -78,6 +78,22 @@ MdotOpenEdgeAlg<BcAlgTraits>::MdotOpenEdgeAlg(
   elemData_.add_coordinates_field(
     coordinates_, BcAlgTraits::nDim_, CURRENT_COORDINATES);
   elemData_.add_gathered_nodal_field(pressure_, 1);
+
+  fluxHistory_ = realm_.solutionOptions_->rhieChowFluxHistory_;
+  if (fluxHistory_) {
+    const auto& meta = realm.meta_data();
+    qN_ = get_field_ordinal(
+      meta, openRhieChowFluxDefectName, stk::mesh::StateN, meta.side_rank());
+    faceData_.add_face_field(qN_, BcAlgTraits::numFaceIp_);
+    hasNm1_ = meta.get_field(meta.side_rank(), openRhieChowFluxDefectName)
+                ->number_of_states() > 2;
+    if (hasNm1_) {
+      qNm1_ = get_field_ordinal(
+        meta, openRhieChowFluxDefectName, stk::mesh::StateNM1,
+        meta.side_rank());
+      faceData_.add_face_field(qNm1_, BcAlgTraits::numFaceIp_);
+    }
+  }
 }
 
 template <typename BcAlgTraits>
@@ -115,6 +131,15 @@ MdotOpenEdgeAlg<BcAlgTraits>::execute()
   const unsigned areavecID = exposedAreaVec_;
   const unsigned dynPressID = dynPress_;
 
+  const bool fluxHistory = fluxHistory_;
+  const bool hasNm1 = hasNm1_;
+  const unsigned qNID = qN_;
+  const unsigned qNm1ID = qNm1_;
+  const DoubleType gamma2OverDt =
+    fluxHistory ? realm_.get_gamma2() / realm_.get_time_step() : 0.0;
+  const DoubleType gamma3OverDt =
+    fluxHistory ? realm_.get_gamma3() / realm_.get_time_step() : 0.0;
+
   MasterElement* meSCS = meSCS_;
 
   double mdotOpen = 0.0;
@@ -140,10 +165,20 @@ MdotOpenEdgeAlg<BcAlgTraits>::execute()
         const int nodeR = meSCS->side_node_ordinals(fdata.faceOrd)[ip];
         const int nodeL = meSCS->opposingNodes(fdata.faceOrd, ip);
 
+        DoubleType historyFlux = 0.0;
+        if (fluxHistory) {
+          historyFlux =
+            gamma2OverDt * simdFaceView.get_scratch_view_1D(qNID)(ip);
+          if (hasNm1)
+            historyFlux +=
+              gamma3OverDt * simdFaceView.get_scratch_view_1D(qNm1ID)(ip);
+        }
+
         const DoubleType tmdot =
           rhie_chow_open_flux<BcAlgTraits::nDim_>(
             ip, nodeL, nodeR, v_coord, v_pressure, v_pbc, v_dyn_press, v_udiag,
-            v_area, v_Gpdx, v_vel, v_rho(ip), pstabFac, nocFac, DoubleType(0.0))
+            v_area, v_Gpdx, v_vel, v_rho(ip), pstabFac, nocFac, DoubleType(0.0),
+            historyFlux)
             .mdot;
 
         mdotOps(fdata, ip) = tmdot;

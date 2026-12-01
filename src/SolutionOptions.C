@@ -211,6 +211,18 @@ SolutionOptions::load(const YAML::Node& y_node)
       y_solution_options, "rhie_chow_consistent_coefficients",
       rhieChowConsistentCoeffs_, rhieChowConsistentCoeffs_);
 
+    get_if_present(
+      y_solution_options, "rhie_chow_flux_history", rhieChowFluxHistory_,
+      rhieChowFluxHistory_);
+    if (rhieChowFluxHistory_) {
+      if (tscaleType_ != TSCALE_UDIAGINV)
+        throw std::runtime_error(
+          "SolutionOptions: rhie_chow_flux_history requires "
+          "projected_timescale_type: momentum_diag_inv");
+      // The steady cancellation is exact only with consistent coefficients
+      rhieChowConsistentCoeffs_ = true;
+    }
+
     // reset running AMS averages to instantaneous quantities during
     // intialization you would want to do this when restarting from a RANS
     // simulation

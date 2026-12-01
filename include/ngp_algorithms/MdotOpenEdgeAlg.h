@@ -47,6 +47,12 @@ private:
   unsigned Udiag_{stk::mesh::InvalidOrdinal};
   unsigned dynPress_{stk::mesh::InvalidOrdinal};
 
+  //! Flux defects q^n and q^nm1 for the BDF flux history
+  unsigned qN_{stk::mesh::InvalidOrdinal};
+  unsigned qNm1_{stk::mesh::InvalidOrdinal};
+  bool fluxHistory_{false};
+  bool hasNm1_{false};
+
   MasterElement* meFC_{nullptr};
   MasterElement* meSCS_{nullptr};
 };

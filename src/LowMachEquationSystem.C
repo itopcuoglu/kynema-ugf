@@ -105,6 +105,7 @@
 #include "ngp_algorithms/CourantReAlg.h"
 #include "ngp_algorithms/GeometryAlgDriver.h"
 #include "ngp_algorithms/MdotEdgeAlg.h"
+#include "edge_kernels/RhieChowFlux.h"
 #include "ngp_algorithms/MdotAlgDriver.h"
 #include "ngp_algorithms/MdotDensityAccumAlg.h"
 #include "ngp_algorithms/MdotInflowAlg.h"
@@ -491,6 +492,14 @@ LowMachEquationSystem::register_open_bc(
     "open_mass_flow_rate"));
   stk::mesh::put_field_on_mesh(*mdotBip, *part, numScsBip, nullptr);
 
+  if (realm_.solutionOptions_->rhieChowFluxHistory_) {
+    auto& qOpen = metaData.declare_field<double>(
+      static_cast<stk::topology::rank_t>(metaData.side_rank()),
+      openRhieChowFluxDefectName, realm_.number_of_states());
+    std::vector<double> qInit(numScsBip, 0.0);
+    stk::mesh::put_field_on_mesh(qOpen, *part, numScsBip, qInit.data());
+  }
+
   auto& dynPress = metaData.declare_field<double>(
     static_cast<stk::topology::rank_t>(metaData.side_rank()),
     "dynamic_pressure");
@@ -872,6 +881,10 @@ LowMachEquationSystem::solve_and_update()
     timeB = KynemaUGFEnv::self().kynema_ugf_time();
     momentumEqSys_->timerMisc_ += (timeB - timeA);
   }
+
+  // store the flux defects for the BDF flux history of the next time step
+  if (realm_.solutionOptions_->rhieChowFluxHistory_)
+    record_rhie_chow_flux_defects(realm_);
 
   // process CFL/Reynolds
   momentumEqSys_->cflReAlgDriver_.execute();
@@ -2905,6 +2918,10 @@ ContinuityEquationSystem::ContinuityEquationSystem(
       "If using the non-element-based continuity "
       "system, edges must be active at realm level");
 
+  if (realm_.solutionOptions_->rhieChowFluxHistory_ && elementContinuityEqs_)
+    throw std::runtime_error(
+      "rhie_chow_flux_history is only supported with edge-based continuity");
+
   // extract solver name and solver object
   std::string solverName =
     realm_.equationSystems_.get_solver_block_name("pressure");
@@ -2990,6 +3007,14 @@ ContinuityEquationSystem::register_edge_fields(
   massFlowRate_ = &(meta_data.declare_field<double>(
     stk::topology::EDGE_RANK, "mass_flow_rate"));
   stk::mesh::put_field_on_mesh(*massFlowRate_, selector, nullptr);
+
+  if (realm_.solutionOptions_->rhieChowFluxHistory_) {
+    auto& qEdge = meta_data.declare_field<double>(
+      stk::topology::EDGE_RANK, rhieChowFluxDefectName,
+      realm_.number_of_states());
+    const double qInit = 0.0;
+    stk::mesh::put_field_on_mesh(qEdge, selector, &qInit);
+  }
 
   if (realm_.solutionOptions_->realm_has_vof_) {
     auto massVofBalancedFlowRate_ = &(meta_data.declare_field<double>(
@@ -3448,6 +3473,10 @@ void
 ContinuityEquationSystem::register_non_conformal_bc(
   stk::mesh::Part* part, const stk::topology& theTopo)
 {
+  if (realm_.solutionOptions_->rhieChowFluxHistory_)
+    throw std::runtime_error(
+      "rhie_chow_flux_history is not supported with non-conformal interfaces");
+
   const AlgorithmType algType = NON_CONFORMAL;
 
   stk::mesh::MetaData& meta_data = realm_.meta_data();
@@ -3501,6 +3530,10 @@ ContinuityEquationSystem::register_non_conformal_bc(
 void
 ContinuityEquationSystem::register_overset_bc()
 {
+  if (realm_.solutionOptions_->rhieChowFluxHistory_)
+    throw std::runtime_error(
+      "rhie_chow_flux_history is not supported with overset meshes");
+
   if (decoupledOverset_)
     EquationSystem::create_constraint_algorithm(pressure_);
   else
@@ -3515,6 +3548,12 @@ ContinuityEquationSystem::register_overset_bc()
 void
 ContinuityEquationSystem::initialize()
 {
+  if (
+    realm_.solutionOptions_->rhieChowFluxHistory_ &&
+    realm_.solutionOptions_->realm_has_vof_)
+    throw std::runtime_error(
+      "rhie_chow_flux_history is not supported with volume of fluid");
+
   if (realm_.solutionOptions_->needPressureReference_) {
     const AlgorithmType algType = REF_PRESSURE;
     // Process parts if necessary

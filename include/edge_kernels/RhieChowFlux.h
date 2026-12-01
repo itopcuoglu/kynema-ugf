@@ -21,6 +21,11 @@ namespace kynema_ugf {
 
 class Realm;
 
+//! Edge field holding the flux defect q = mdot - rho u . A (GCL term excluded)
+constexpr const char* rhieChowFluxDefectName = "rhie_chow_flux_defect";
+//! Open-boundary counterpart, one value per face integration point
+constexpr const char* openRhieChowFluxDefectName = "open_rhie_chow_flux_defect";
+
 /** Rhie-Chow stabilized mass flux through one interior edge
  *
  *  The continuity matrix needs the pieces of the compact pressure term, so
@@ -130,7 +135,41 @@ public:
         kxj * GjIp * nocFac_;
     }
 
+    // BDF flux history, c_n q^n + c_nm1 q^nm1 with c = -gamma tau_f / dt
+    if (fluxHistory_) {
+      DblType history = gamma2OverDt_ * qN_.get(edge, 0);
+      if (hasNm1_)
+        history += gamma3OverDt_ * qNm1_.get(edge, 0);
+      tmdot -= projTimeScale * history;
+    }
+
     return {tmdot, rhoIp, asq, inv_axdx, projTimeScale};
+  }
+
+  //! Interpolated rho u . A minus the GCL term: the part of the flux that is
+  //! not stabilization, so mdot minus this is the flux defect q
+  KOKKOS_INLINE_FUNCTION DblType advective_flux(
+    const stk::mesh::FastMeshIndex& edge,
+    const stk::mesh::FastMeshIndex& nodeL,
+    const stk::mesh::FastMeshIndex& nodeR) const
+  {
+    const DblType densityL = density_.get(nodeL, 0);
+    const DblType densityR = density_.get(nodeR, 0);
+    const DblType rhoIp = 0.5 * (densityL + densityR);
+
+    DblType flux = 0.0;
+    for (int d = 0; d < ndim_; ++d) {
+      const DblType rhoUjIp = 0.5 * (densityR * velocity_.get(nodeR, d) +
+                                     densityL * velocity_.get(nodeL, d));
+      const DblType ujIp =
+        0.5 * (velocity_.get(nodeR, d) + velocity_.get(nodeL, d));
+      flux += (interpTogether_ * rhoUjIp + omInterpTogether_ * rhoIp * ujIp) *
+              edgeAreaVec_.get(edge, d);
+    }
+    if (needsGcl_) {
+      flux -= rhoIp * edgeFaceVelMag_.get(edge, 0);
+    }
+    return flux;
   }
 
 private:
@@ -144,17 +183,31 @@ private:
   stk::mesh::NgpField<double> edgeFaceVelMag_;
   stk::mesh::NgpField<double> source_;
   stk::mesh::NgpField<double> sourceMask_;
+  stk::mesh::NgpField<double> qN_;
+  stk::mesh::NgpField<double> qNm1_;
 
   DblType gravity_[3]{0.0, 0.0, 0.0};
   DblType nocFac_{0.0};
   DblType interpTogether_{1.0};
   DblType omInterpTogether_{0.0};
   DblType gamma1OverDt_{0.0};
+  DblType gamma2OverDt_{0.0};
+  DblType gamma3OverDt_{0.0};
   int ndim_{3};
   bool addBalancedForcing_{false};
   bool needsGcl_{false};
   bool consistentCoeffs_{false};
+  bool fluxHistory_{false};
+  bool hasNm1_{false};
 };
+
+/** Store the flux defects q = mdot - rho u . A for the BDF flux history
+ *
+ *  Call after the velocity projection, so that q pairs the final mdot with
+ *  the projected velocity. Writes StateNP1 of the edge and open-boundary
+ *  defect fields, which the state rotation turns into q^n for the next step.
+ */
+void record_rhie_chow_flux_defects(Realm& realm);
 
 /** Rhie-Chow stabilized mass flux at one open-boundary face integration point
  *
@@ -162,6 +215,9 @@ private:
  *  only in the density factor on the advective flux (rhoFac) and in the
  *  global open-boundary correction subtracted from the flux (mdotCorr).
  *  pstabFac switches the pressure stabilization on (1) or off (0).
+ *  historyFlux is (gamma2 q^n + gamma3 q^nm1)/dt for the BDF flux history,
+ *  or zero without it; it is scaled by the time scale like the other
+ *  stabilization terms.
  */
 template <typename ScalarT>
 struct RhieChowOpenFlux
@@ -195,7 +251,8 @@ rhie_chow_open_flux(
   const ScalarT& rhoFac,
   const ScalarT& pstabFac,
   const ScalarT& nocFac,
-  const ScalarT& mdotCorr)
+  const ScalarT& mdotCorr,
+  const ScalarT& historyFlux)
 {
   const ScalarT projTimeScale = pstabFac / v_udiag(ip);
 
@@ -224,6 +281,7 @@ rhie_chow_open_flux(
     tmdot += (rhoFac * v_vel(ip, d) + projTimeScale * Gjp) * axj -
              projTimeScale * kxj * Gjp * nocFac;
   }
+  tmdot -= projTimeScale * historyFlux;
 
   return {tmdot, asq, inv_axdx, projTimeScale};
 }

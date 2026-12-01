@@ -70,6 +70,21 @@ ContinuityOpenEdgeKernel<BcAlgTraits>::ContinuityOpenEdgeKernel(
   elemData.add_coordinates_field(
     coordinates_, BcAlgTraits::nDim_, CURRENT_COORDINATES);
   elemData.add_gathered_nodal_field(pressure_, 1);
+
+  fluxHistory_ = solnOpts_->rhieChowFluxHistory_;
+  if (fluxHistory_) {
+    qN_ = get_field_ordinal(
+      meta, openRhieChowFluxDefectName, stk::mesh::StateN, meta.side_rank());
+    faceData.add_face_field(qN_, BcAlgTraits::numFaceIp_);
+    hasNm1_ = meta.get_field(meta.side_rank(), openRhieChowFluxDefectName)
+                ->number_of_states() > 2;
+    if (hasNm1_) {
+      qNm1_ = get_field_ordinal(
+        meta, openRhieChowFluxDefectName, stk::mesh::StateNM1,
+        meta.side_rank());
+      faceData.add_face_field(qNm1_, BcAlgTraits::numFaceIp_);
+    }
+  }
 }
 
 template <typename BcAlgTraits>
@@ -80,6 +95,8 @@ ContinuityOpenEdgeKernel<BcAlgTraits>::setup(
   const double dt = timeIntegrator.get_time_step();
   const double gamma1 = timeIntegrator.get_gamma1();
   tauScale_ = dt / gamma1;
+  gamma2OverDt_ = timeIntegrator.get_gamma2() / dt;
+  gamma3OverDt_ = timeIntegrator.get_gamma3() / dt;
 
   // FIXME: Remove dependence on SolutionOptions
   mdotCorr_ = solnOpts_->activateOpenMdotCorrection_
@@ -115,9 +132,19 @@ ContinuityOpenEdgeKernel<BcAlgTraits>::execute(
       meSCS_->opposingNodes(elemFaceOrdinal, ip); // opposing node
 
     const DoubleType rhoFac = solveInc_ + v_density(ip) * (1.0 - solveInc_);
+    DoubleType historyFlux = 0.0;
+    if (fluxHistory_) {
+      historyFlux =
+        gamma2OverDt_ * faceScratchViews.get_scratch_view_1D(qN_)(ip);
+      if (hasNm1_)
+        historyFlux +=
+          gamma3OverDt_ * faceScratchViews.get_scratch_view_1D(qNm1_)(ip);
+    }
+
     const auto flux = rhie_chow_open_flux<BcAlgTraits::nDim_>(
       ip, nodeL, nodeR, v_coord, v_pressure, v_pbc, v_dyn_press, v_udiag,
-      v_area, v_Gpdx, v_velocity, rhoFac, pstabFac_, nocFac_, mdotCorr_);
+      v_area, v_Gpdx, v_velocity, rhoFac, pstabFac_, nocFac_, mdotCorr_,
+      historyFlux);
     const DoubleType tmdot = flux.mdot;
 
     const DoubleType lhsfac = 0.5 * flux.asq * flux.invAxdx * pstabFac_ *
