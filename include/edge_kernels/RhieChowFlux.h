@@ -12,6 +12,7 @@
 
 #include "KokkosInterface.h"
 
+#include "stk_math/StkMath.hpp"
 #include "stk_mesh/base/NgpField.hpp"
 #include "stk_mesh/base/Types.hpp"
 
@@ -67,7 +68,12 @@ public:
     const DblType udiagL = udiag_.get(nodeL, 0);
     const DblType udiagR = udiag_.get(nodeR, 0);
 
-    const DblType projTimeScale = 0.5 * (1.0 / udiagL + 1.0 / udiagR);
+    // With consistent coefficients, tau_f = 1/(s_f + g) where s = d - g is
+    // the spatial momentum stiffness at a node and s_f is floored at zero
+    const DblType projTimeScale =
+      consistentCoeffs_
+        ? 1.0 / stk::math::max(0.5 * (udiagL + udiagR), gamma1OverDt_)
+        : 0.5 * (1.0 / udiagL + 1.0 / udiagR);
     const DblType rhoIp = 0.5 * (densityL + densityR);
 
     DblType axdx = 0.0;
@@ -104,8 +110,14 @@ public:
       const DblType ujIp =
         0.5 * (velocity_.get(nodeR, d) + velocity_.get(nodeL, d));
       DblType GjIp =
-        0.5 * (Gpdx_.get(nodeR, d) / udiagR + Gpdx_.get(nodeL, d) / udiagL);
-      if (addBalancedForcing_) {
+        consistentCoeffs_
+          ? projTimeScale * 0.5 * (Gpdx_.get(nodeR, d) + Gpdx_.get(nodeL, d))
+          : 0.5 * (Gpdx_.get(nodeR, d) / udiagR + Gpdx_.get(nodeL, d) / udiagL);
+      if (addBalancedForcing_ && consistentCoeffs_) {
+        GjIp -= projTimeScale * 0.5 *
+                (sourceMask_.get(nodeR, 0) * source_.get(nodeR, d) +
+                 sourceMask_.get(nodeL, 0) * source_.get(nodeL, d));
+      } else if (addBalancedForcing_) {
         GjIp -=
           0.5 *
           ((sourceMask_.get(nodeR, 0) * source_.get(nodeR, d)) / (udiagR) +
@@ -137,9 +149,11 @@ private:
   DblType nocFac_{0.0};
   DblType interpTogether_{1.0};
   DblType omInterpTogether_{0.0};
+  DblType gamma1OverDt_{0.0};
   int ndim_{3};
   bool addBalancedForcing_{false};
   bool needsGcl_{false};
+  bool consistentCoeffs_{false};
 };
 
 /** Rhie-Chow stabilized mass flux at one open-boundary face integration point

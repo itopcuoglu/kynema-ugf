@@ -207,6 +207,10 @@ SolutionOptions::load(const YAML::Node& y_node)
         "SolutionOptions: Invalid option provided for "
         "projected_timescale_type");
 
+    get_if_present(
+      y_solution_options, "rhie_chow_consistent_coefficients",
+      rhieChowConsistentCoeffs_, rhieChowConsistentCoeffs_);
+
     // reset running AMS averages to instantaneous quantities during
     // intialization you would want to do this when restarting from a RANS
     // simulation

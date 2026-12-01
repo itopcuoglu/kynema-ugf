@@ -46,6 +46,11 @@ RhieChowEdgeFluxOp::RhieChowEdgeFluxOp(Realm& realm)
   interpTogether_ = realm.get_mdot_interp();
   omInterpTogether_ = 1.0 - interpTogether_;
 
+  consistentCoeffs_ = realm.solutionOptions_->rhieChowConsistentCoeffs_;
+  if (consistentCoeffs_) {
+    gamma1OverDt_ = realm.get_gamma1() / realm.get_time_step();
+  }
+
   addBalancedForcing_ = realm.solutionOptions_->use_balanced_buoyancy_force_;
   if (addBalancedForcing_) {
     const auto& solnOptsGravity =
