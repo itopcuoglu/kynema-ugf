@@ -8,6 +8,7 @@
 //
 
 #include "edge_kernels/ContinuityOpenEdgeKernel.h"
+#include "edge_kernels/RhieChowFlux.h"
 #include "master_element/MasterElement.h"
 #include "master_element/MasterElementRepo.h"
 #include "SolutionOptions.h"
@@ -113,40 +114,14 @@ ContinuityOpenEdgeKernel<BcAlgTraits>::execute(
     const int nodeL =
       meSCS_->opposingNodes(elemFaceOrdinal, ip); // opposing node
 
-    const DoubleType projTimeScale = 1.0 / v_udiag(ip);
-    const DoubleType pressureIp = 0.5 * (v_pressure(nodeR) + v_pressure(nodeL));
+    const DoubleType rhoFac = solveInc_ + v_density(ip) * (1.0 - solveInc_);
+    const auto flux = rhie_chow_open_flux<BcAlgTraits::nDim_>(
+      ip, nodeL, nodeR, v_coord, v_pressure, v_pbc, v_dyn_press, v_udiag,
+      v_area, v_Gpdx, v_velocity, rhoFac, pstabFac_, nocFac_, mdotCorr_);
+    const DoubleType tmdot = flux.mdot;
 
-    DoubleType asq = 0.0;
-    DoubleType axdx = 0.0;
-    for (int d = 0; d < BcAlgTraits::nDim_; ++d) {
-      const DoubleType coordIp = 0.5 * (v_coord(nodeR, d) + v_coord(nodeL, d));
-      const DoubleType dxj = v_coord(nodeR, d) - coordIp;
-      asq += v_area(ip, d) * v_area(ip, d);
-      axdx += v_area(ip, d) * dxj;
-    }
-    const DoubleType inv_axdx = 1.0 / axdx;
-
-    const DoubleType pbc = v_pbc(ip) - v_dyn_press(ip);
-    DoubleType tmdot =
-      -projTimeScale * (pbc - pressureIp) * asq * inv_axdx * pstabFac_ -
-      mdotCorr_;
-
-    for (int d = 0; d < BcAlgTraits::nDim_; ++d) {
-      const DoubleType coordIp = 0.5 * (v_coord(nodeR, d) + v_coord(nodeL, d));
-      const DoubleType axj = v_area(ip, d);
-      const DoubleType dxj = v_coord(nodeR, d) - coordIp;
-      const DoubleType kxj = axj - asq * inv_axdx * dxj;
-      const DoubleType Gjp = v_Gpdx(ip, d);
-
-      tmdot +=
-        ((solveInc_ + v_density(ip) * (1.0 - solveInc_)) * v_velocity(ip, d) +
-         projTimeScale * Gjp * pstabFac_) *
-          axj -
-        projTimeScale * kxj * Gjp * nocFac_ * pstabFac_;
-    }
-
-    const DoubleType lhsfac =
-      0.5 * asq * inv_axdx * pstabFac_ * projTimeScale / tauScale_;
+    const DoubleType lhsfac = 0.5 * flux.asq * flux.invAxdx * pstabFac_ *
+                              flux.projTimeScale / tauScale_;
 
     rhs(nodeR) -= tmdot / tauScale_;
     lhs(nodeR, nodeR) += lhsfac;

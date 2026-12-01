@@ -3,6 +3,7 @@ target_sources(${kynema_ugf_lib_name} PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}/AssembleEdgeKernelAlg.C
   ${CMAKE_CURRENT_SOURCE_DIR}/AssembleAMSEdgeKernelAlg.C
   ${CMAKE_CURRENT_SOURCE_DIR}/ContinuityEdgeSolverAlg.C
+  ${CMAKE_CURRENT_SOURCE_DIR}/RhieChowFlux.C
   ${CMAKE_CURRENT_SOURCE_DIR}/MomentumEdgeSolverAlg.C
   ${CMAKE_CURRENT_SOURCE_DIR}/MomentumSSTAMSDiffEdgeKernel.C
   ${CMAKE_CURRENT_SOURCE_DIR}/ScalarEdgeSolverAlg.C

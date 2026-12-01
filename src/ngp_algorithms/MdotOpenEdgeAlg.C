@@ -8,6 +8,7 @@
 //
 
 #include "ngp_algorithms/MdotOpenEdgeAlg.h"
+#include "edge_kernels/RhieChowFlux.h"
 #include "BuildTemplates.h"
 #include "master_element/MasterElement.h"
 #include "master_element/MasterElementRepo.h"
@@ -139,34 +140,11 @@ MdotOpenEdgeAlg<BcAlgTraits>::execute()
         const int nodeR = meSCS->side_node_ordinals(fdata.faceOrd)[ip];
         const int nodeL = meSCS->opposingNodes(fdata.faceOrd, ip);
 
-        const auto projTimeScale = pstabFac / v_udiag(ip);
-
-        DoubleType asq = 0.0;
-        DoubleType axdx = 0.0;
-        for (int d = 0; d < BcAlgTraits::nDim_; ++d) {
-          const DoubleType coordIp =
-            0.5 * (v_coord(nodeR, d) + v_coord(nodeL, d));
-          const DoubleType dxj = v_coord(nodeR, d) - coordIp;
-          asq += v_area(ip, d) * v_area(ip, d);
-          axdx += v_area(ip, d) * dxj;
-        }
-        const DoubleType inv_axdx = 1.0 / axdx;
-
-        DoubleType pbc = v_pbc(ip) - v_dyn_press(ip);
-        DoubleType pressureIp = 0.5 * (v_pressure(nodeL) + v_pressure(nodeR));
-        DoubleType tmdot = -projTimeScale * (pbc - pressureIp) * asq * inv_axdx;
-
-        for (int d = 0; d < BcAlgTraits::nDim_; ++d) {
-          const DoubleType coordIp =
-            0.5 * (v_coord(nodeR, d) + v_coord(nodeL, d));
-          const DoubleType axj = v_area(ip, d);
-          const DoubleType dxj = v_coord(nodeR, d) - coordIp;
-          const DoubleType kxj = axj - asq * inv_axdx * dxj;
-          const DoubleType Gjp = v_Gpdx(ip, d);
-
-          tmdot += (v_rho(ip) * v_vel(ip, d) + projTimeScale * Gjp) * axj -
-                   projTimeScale * kxj * Gjp * nocFac;
-        }
+        const DoubleType tmdot =
+          rhie_chow_open_flux<BcAlgTraits::nDim_>(
+            ip, nodeL, nodeR, v_coord, v_pressure, v_pbc, v_dyn_press, v_udiag,
+            v_area, v_Gpdx, v_vel, v_rho(ip), pstabFac, nocFac, DoubleType(0.0))
+            .mdot;
 
         mdotOps(fdata, ip) = tmdot;
         kynema_ugf_ngp::simd_reduce_sum(pSum, tmdot, fdata.numSimdElems);
